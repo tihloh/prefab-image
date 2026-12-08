@@ -74,6 +74,8 @@ Image::open($source)
     ->save($target);
 ```
 
+PNG transparency (including partially transparent pixels) is preserved during decoding, cropping, resizing and encoding. To run the GD regression checks: `php tests/alpha.php`.
+
 Flip directions:
 
 ```text

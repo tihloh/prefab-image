@@ -17,6 +17,7 @@ final class Image
     private function __construct(private GdImage $image, string $format)
     {
         $this->format = self::normalizeFormat($format);
+        $this->preserveAlpha($this->image);
     }
 
     public function __destruct()
@@ -178,12 +179,22 @@ final class Image
             throw new InvalidArgumentException('Crop dimensions must be positive integers.');
         }
 
-        $cropped = imagecrop($this->image, [
-            'x' => max(0, $x),
-            'y' => max(0, $y),
-            'width' => $width,
-            'height' => $height,
-        ]);
+        if ($this->needsAlpha()) {
+            // GD's imagecrop may return a canvas without alpha saving enabled.
+            // Copy onto a transparent, non-blending canvas instead.
+            $cropped = self::canvas($width, $height, true);
+            if (!imagecopy($cropped, $this->image, 0, 0, max(0, $x), max(0, $y), $width, $height)) {
+                imagedestroy($cropped);
+                throw new RuntimeException('Unable to crop image with the requested dimensions.');
+            }
+        } else {
+            $cropped = imagecrop($this->image, [
+                'x' => max(0, $x),
+                'y' => max(0, $y),
+                'width' => $width,
+                'height' => $height,
+            ]);
+        }
 
         if (!$cropped instanceof GdImage) {
             throw new RuntimeException('Unable to crop image with the requested dimensions.');
@@ -325,7 +336,20 @@ final class Image
     {
         imagedestroy($this->image);
         $this->image = $replacement;
+        $this->preserveAlpha($replacement);
         return $this;
+    }
+
+    private function preserveAlpha(GdImage $image): void
+    {
+        if (!$this->needsAlpha()) {
+            return;
+        }
+        if (!imageistruecolor($image) && !imagepalettetotruecolor($image)) {
+            throw new RuntimeException('Unable to preserve image transparency.');
+        }
+        imagealphablending($image, false);
+        imagesavealpha($image, true);
     }
 
     private function needsAlpha(): bool
@@ -365,6 +389,9 @@ final class Image
 
     private function writeToOutput(string $format, int $quality, ?string $path): void
     {
+        if (in_array($format, ['png', 'webp', 'avif'], true)) {
+            imagesavealpha($this->image, true);
+        }
         $ok = match ($format) {
             'jpeg' => imagejpeg($this->image, $path, $quality),
             'png' => imagepng($this->image, $path, self::pngCompression($quality)),
